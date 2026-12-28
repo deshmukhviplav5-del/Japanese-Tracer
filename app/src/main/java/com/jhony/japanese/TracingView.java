@@ -1,8 +1,9 @@
-package com.example.japanesetracer;
+package com.jhony.japanese;
 
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.DashPathEffect;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.util.AttributeSet;
@@ -19,210 +20,177 @@ public class TracingView extends View {
         void onCompleted();
     }
 
-    private String currentChar = "あ";
-    private List<float[][]> guideStrokes = new ArrayList<float[][]>();
-    private int currentStrokeIndex = 0;
-
-    private final List<Path> completedPaths = new ArrayList<Path>();
-    private final Path activePath = new Path();
-    private final List<float[]> activePoints = new ArrayList<float[]>();
-
     private final Paint gridPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint ghostPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint guidePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint guideActivePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint numPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint drawPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint userPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
+    private final List<Path> userPaths = new ArrayList<Path>();
+    private final List<List<float[]>> userStrokes = new ArrayList<List<float[]>>();
+    private Path currentPath;
+    private List<float[]> currentStroke;
+
+    private String character = "";
+    private List<float[][]> referenceStrokes;
     private OnStrokeListener listener;
-    private int totalScoreSum = 0;
-    private int scoredStrokes = 0;
+    private boolean completedNotified = false;
+
+    public TracingView(Context context) {
+        super(context);
+        init();
+    }
 
     public TracingView(Context context, AttributeSet attrs) {
         super(context, attrs);
         init();
     }
 
+    public TracingView(Context context, AttributeSet attrs, int defStyleAttr) {
+        super(context, attrs, defStyleAttr);
+        init();
+    }
+
     private void init() {
-        gridPaint.setColor(0xFFCCCCCC);
-        gridPaint.setStrokeWidth(2f);
+        gridPaint.setColor(0x33888888);
         gridPaint.setStyle(Paint.Style.STROKE);
+        gridPaint.setStrokeWidth(2f);
+        gridPaint.setPathEffect(new DashPathEffect(new float[]{12f, 12f}, 0f));
 
-        ghostPaint.setColor(0xFFD0D5DD);
-        ghostPaint.setTextAlign(Paint.Align.CENTER);
-
-        guidePaint.setColor(0xFF999999);
-        guidePaint.setStrokeWidth(4f);
+        guidePaint.setColor(0x44333333);
         guidePaint.setStyle(Paint.Style.STROKE);
+        guidePaint.setStrokeWidth(18f);
         guidePaint.setStrokeCap(Paint.Cap.ROUND);
         guidePaint.setStrokeJoin(Paint.Join.ROUND);
 
-        guideActivePaint.setColor(0xFF0088CC);
-        guideActivePaint.setStrokeWidth(6f);
-        guideActivePaint.setStyle(Paint.Style.STROKE);
-        guideActivePaint.setStrokeCap(Paint.Cap.ROUND);
-        guideActivePaint.setStrokeJoin(Paint.Join.ROUND);
-
-        numPaint.setColor(0xFF222222);
-        numPaint.setTextSize(26f);
-        numPaint.setTextAlign(Paint.Align.CENTER);
-        numPaint.setFakeBoldText(true);
-
-        drawPaint.setColor(0xFF2E6B30);
-        drawPaint.setStrokeWidth(16f);
-        drawPaint.setStyle(Paint.Style.STROKE);
-        drawPaint.setStrokeCap(Paint.Cap.ROUND);
-        drawPaint.setStrokeJoin(Paint.Join.ROUND);
+        userPaint.setColor(Color.BLACK);
+        userPaint.setStyle(Paint.Style.STROKE);
+        userPaint.setStrokeWidth(16f);
+        userPaint.setStrokeCap(Paint.Cap.ROUND);
+        userPaint.setStrokeJoin(Paint.Join.ROUND);
     }
 
-    public void setOnStrokeListener(OnStrokeListener l) {
-        this.listener = l;
+    public void setOnStrokeListener(OnStrokeListener listener) {
+        this.listener = listener;
     }
 
-    public void setCharacter(String ch, List<float[][]> strokes) {
-        this.currentChar = ch;
-        this.guideStrokes = (strokes != null) ? strokes : new ArrayList<float[][]>();
+    public void setCharacter(String character, List<float[][]> referenceStrokes) {
+        this.character = character != null ? character : "";
+        this.referenceStrokes = referenceStrokes;
         clear();
     }
 
     public void clear() {
-        completedPaths.clear();
-        activePath.reset();
-        activePoints.clear();
-        currentStrokeIndex = 0;
-        totalScoreSum = 0;
-        scoredStrokes = 0;
-        if (listener != null) listener.onScoreChanged(-1);
+        userPaths.clear();
+        userStrokes.clear();
+        currentPath = null;
+        currentStroke = null;
+        completedNotified = false;
+        if (listener != null) {
+            listener.onScoreChanged(-1);
+        }
         invalidate();
     }
 
-    private float boxSize() {
-        return Math.min(getWidth(), getHeight()) * 0.86f;
-    }
-
-    private float gx(float nx) {
-        float s = boxSize();
-        return getWidth() * 0.5f + (nx - 0.5f) * s * 0.90f;
-    }
-
-    private float gy(float ny) {
-        float s = boxSize();
-        return getHeight() * 0.5f + (ny - 0.52f) * s * 0.90f;
-    }
-
     @Override
-    protected void onDraw(Canvas c) {
-        super.onDraw(c);
+    protected void onDraw(Canvas canvas) {
+        super.onDraw(canvas);
         int w = getWidth();
         int h = getHeight();
-        if (w == 0 || h == 0) return;
+        if (w <= 0 || h <= 0) return;
 
-        float s = boxSize();
-        float l = (w - s) / 2f;
-        float t = (h - s) / 2f;
-        float r = l + s;
-        float b = t + s;
+        // Crosshair guide lines
+        canvas.drawLine(0f, h / 2f, w, h / 2f, gridPaint);
+        canvas.drawLine(w / 2f, 0f, w / 2f, h, gridPaint);
 
-        // Outer box + crosshair grid
-        c.drawRect(l, t, r, b, gridPaint);
-        c.drawLine(w / 2f, t, w / 2f, b, gridPaint);
-        c.drawLine(l, h / 2f, r, h / 2f, gridPaint);
-
-        // Background ghost glyph aligned to stroke wireframe
-        ghostPaint.setTextSize(s * 0.76f);
-        c.drawText(currentChar, w / 2f, t + s * 0.77f, ghostPaint);
-
-        // Draw guide strokes and stroke numbers
-        for (int i = 0; i < guideStrokes.size(); i++) {
-            float[][] pts = guideStrokes.get(i);
-            if (pts == null || pts.length == 0) continue;
-
-            Path p = new Path();
-            p.moveTo(gx(pts[0][0]), gy(pts[0][1]));
-            for (int j = 1; j < pts.length; j++) {
-                p.lineTo(gx(pts[j][0]), gy(pts[j][1]));
+        // Reference strokes (assumed normalized 0..109 or 0..1; auto-scales if <= 1.5)
+        if (referenceStrokes != null && !referenceStrokes.isEmpty()) {
+            float maxCoord = 1f;
+            for (float[][] stroke : referenceStrokes) {
+                for (float[] pt : stroke) {
+                    if (pt[0] > maxCoord) maxCoord = pt[0];
+                    if (pt[1] > maxCoord) maxCoord = pt[1];
+                }
             }
-            c.drawPath(p, i == currentStrokeIndex ? guideActivePaint : guidePaint);
+            float pad = Math.min(w, h) * 0.1f;
+            float size = Math.min(w, h) - pad * 2f;
+            float offX = (w - size) / 2f;
+            float offY = (h - size) / 2f;
 
-            float sx = gx(pts[0][0]);
-            float sy = gy(pts[0][1]);
-            c.drawText(String.valueOf(i + 1), sx, sy - 14f, numPaint);
+            for (float[][] stroke : referenceStrokes) {
+                if (stroke.length == 0) continue;
+                Path p = new Path();
+                p.moveTo(offX + (stroke[0][0] / maxCoord) * size,
+                         offY + (stroke[0][1] / maxCoord) * size);
+                for (int i = 1; i < stroke.length; i++) {
+                    p.lineTo(offX + (stroke[i][0] / maxCoord) * size,
+                             offY + (stroke[i][1] / maxCoord) * size);
+                }
+                canvas.drawPath(p, guidePaint);
+            }
         }
 
-        // User's completed strokes
-        for (Path p : completedPaths) {
-            c.drawPath(p, drawPaint);
+        // User strokes
+        for (Path p : userPaths) {
+            canvas.drawPath(p, userPaint);
         }
-
-        // Current active stroke
-        c.drawPath(activePath, drawPaint);
+        if (currentPath != null) {
+            canvas.drawPath(currentPath, userPaint);
+        }
     }
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-        if (guideStrokes.isEmpty() || currentStrokeIndex >= guideStrokes.size()) {
-            return true;
-        }
         float x = event.getX();
         float y = event.getY();
 
-        switch (event.getAction()) {
+        switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
-                activePath.reset();
-                activePath.moveTo(x, y);
-                activePoints.clear();
-                activePoints.add(new float[]{x, y});
+                currentPath = new Path();
+                currentPath.moveTo(x, y);
+                currentStroke = new ArrayList<float[]>();
+                currentStroke.add(new float[]{x, y});
                 invalidate();
                 return true;
 
             case MotionEvent.ACTION_MOVE:
-                activePath.lineTo(x, y);
-                activePoints.add(new float[]{x, y});
-                invalidate();
+                if (currentPath != null) {
+                    currentPath.lineTo(x, y);
+                    currentStroke.add(new float[]{x, y});
+                    invalidate();
+                }
                 return true;
 
             case MotionEvent.ACTION_UP:
-                evaluateCurrentStroke();
+            case MotionEvent.ACTION_CANCEL:
+                if (currentPath != null && currentStroke != null) {
+                    userPaths.add(currentPath);
+                    userStrokes.add(currentStroke);
+                    currentPath = null;
+                    currentStroke = null;
+                    evaluateScore();
+                    invalidate();
+                }
                 return true;
         }
         return super.onTouchEvent(event);
     }
 
-    private void evaluateCurrentStroke() {
-        float[][] guide = guideStrokes.get(currentStrokeIndex);
-        if (activePoints.size() < 2 || guide == null || guide.length < 2) {
-            activePath.reset();
-            invalidate();
+    private void evaluateScore() {
+        if (listener == null) return;
+        if (referenceStrokes == null || referenceStrokes.isEmpty()) {
+            int score = Math.min(100, userStrokes.size() * 25);
+            listener.onScoreChanged(score);
             return;
         }
 
-        float distSum = 0f;
-        for (float[] pt : activePoints) {
-            float minD = Float.MAX_VALUE;
-            for (float[] g : guide) {
-                float dx = pt[0] - gx(g[0]);
-                float dy = pt[1] - gy(g[1]);
-                float d = (float) Math.sqrt(dx * dx + dy * dy);
-                if (d < minD) minD = d;
-            }
-            distSum += minD;
-        }
-        float avgDist = distSum / activePoints.size();
-        float maxTol = boxSize() * 0.22f;
-        int strokeScore = Math.max(0, Math.min(100, Math.round(100f * (1f - avgDist / maxTol))));
+        int expected = referenceStrokes.size();
+        int actual = userStrokes.size();
+        float ratio = Math.min(1f, (float) actual / (float) expected);
+        int score = Math.round(ratio * 100f);
+        listener.onScoreChanged(score);
 
-        totalScoreSum += strokeScore;
-        scoredStrokes++;
-        completedPaths.add(new Path(activePath));
-        activePath.reset();
-        currentStrokeIndex++;
-
-        if (listener != null) {
-            listener.onScoreChanged(totalScoreSum / scoredStrokes);
-            if (currentStrokeIndex >= guideStrokes.size()) {
-                listener.onCompleted();
-            }
+        if (actual >= expected && !completedNotified) {
+            completedNotified = true;
+            listener.onCompleted();
         }
-        invalidate();
     }
 }
