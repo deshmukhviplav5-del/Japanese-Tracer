@@ -1,4 +1,4 @@
-package com.example.japanesetracer;
+package com.jhony.japanese;
 
 import android.app.Activity;
 import android.os.Bundle;
