@@ -15,6 +15,8 @@ import java.util.Map;
 
 public class MainActivity extends Activity {
 
+    private static final String KEY_INDEX = "current_index";
+
     private static final String[] CHARS = {
         // 46 Hiragana (0 - 45)
         "あ","い","う","え","お","か","き","く","け","こ",
@@ -59,9 +61,9 @@ public class MainActivity extends Activity {
     private int currentIndex = 0;
     private int currentMode = 0;
 
-    private Button btnMode;
-    private TextView tvChar;
-    private TextView tvScore;
+    private Button btnModeToggle;
+    private TextView tvKanaTitle;
+    private TextView tvScoreBadge;
     private TracingView tracingView;
 
     @Override
@@ -69,11 +71,19 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
 
-        btnMode = (Button) findViewById(R.id.btnMode);
-        tvChar = (TextView) findViewById(R.id.tvChar);
-        tvScore = (TextView) findViewById(R.id.tvScore);
+        if (savedInstanceState != null) {
+            currentIndex = savedInstanceState.getInt(KEY_INDEX, 0);
+            if (currentIndex < 0 || currentIndex >= CHARS.length) {
+                currentIndex = 0;
+            }
+        }
+
+        btnModeToggle = (Button) findViewById(R.id.btnModeToggle);
+        tvKanaTitle = (TextView) findViewById(R.id.tvKanaTitle);
+        tvScoreBadge = (TextView) findViewById(R.id.tvScoreBadge);
         tracingView = (TracingView) findViewById(R.id.tracingView);
 
+        Button btnReplay = (Button) findViewById(R.id.btnReplay);
         Button btnPrev = (Button) findViewById(R.id.btnPrev);
         Button btnNext = (Button) findViewById(R.id.btnNext);
         Button btnClear = (Button) findViewById(R.id.btnClear);
@@ -83,7 +93,7 @@ public class MainActivity extends Activity {
         tracingView.setOnStrokeListener(new TracingView.OnStrokeListener() {
             @Override
             public void onScoreChanged(int score) {
-                tvScore.setText(score < 0 ? "Score: --" : "Score: " + score + "%");
+                tvScoreBadge.setText(score < 0 ? "Score: --" : "Score: " + score + "%");
             }
 
             @Override
@@ -92,12 +102,19 @@ public class MainActivity extends Activity {
             }
         });
 
-        btnMode.setOnClickListener(new View.OnClickListener() {
+        btnModeToggle.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 currentMode = (currentMode + 1) % MODE_NAMES.length;
                 currentIndex = MODE_START_INDEX[currentMode];
                 updateDisplay();
+            }
+        });
+
+        btnReplay.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                tracingView.clear();
             }
         });
 
@@ -127,23 +144,30 @@ public class MainActivity extends Activity {
         updateDisplay();
     }
 
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putInt(KEY_INDEX, currentIndex);
+    }
+
     private void updateDisplay() {
         if (currentIndex < 46) currentMode = 0;
         else if (currentIndex < 92) currentMode = 1;
         else currentMode = 2;
 
-        btnMode.setText(MODE_NAMES[currentMode]);
+        btnModeToggle.setText(MODE_NAMES[currentMode]);
         String ch = CHARS[currentIndex];
-        tvChar.setText(ch + " (" + ROMAJI[currentIndex] + ")");
+        tvKanaTitle.setText(ch + " (" + ROMAJI[currentIndex] + ")");
 
         int codepoint = ch.codePointAt(0);
         tracingView.setCharacter(ch, strokeMap.get(codepoint));
     }
 
     private void loadStrokesBin() {
+        DataInputStream dis = null;
         try {
             InputStream is = getAssets().open("strokes.bin");
-            DataInputStream dis = new DataInputStream(is);
+            dis = new DataInputStream(is);
             int charCount = dis.readInt();
             for (int i = 0; i < charCount; i++) {
                 int codepoint = dis.readInt();
@@ -160,9 +184,15 @@ public class MainActivity extends Activity {
                 }
                 strokeMap.put(codepoint, strokes);
             }
-            dis.close();
         } catch (Exception e) {
             e.printStackTrace();
+        } finally {
+            if (dis != null) {
+                try {
+                    dis.close();
+                } catch (Exception ignored) {
+                }
+            }
         }
     }
 }
